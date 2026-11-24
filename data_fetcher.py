@@ -1037,3 +1037,89 @@ where
       chunks = pd.read_sql(query, connection, params=(start_date, end_date), chunksize=50000)
       result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()
       return result
+
+def fetch_restaurant_payment(start_date: str | None = None, end_date: str | None = None):
+    query = """
+    select
+  restaurants.id,
+  orders.id,
+  concat(admins.f_name, ' ', admins.l_name) bd_name,
+  restaurants.name,
+  orders.created_at,
+  orders.order_amount,
+  orders.coupon_discount_amount,
+  orders.pos_discount_amount,
+  orders.restaurant_discount_amount,
+  orders.delivery_charge,
+  fee.order_id,
+  fee.total_price,
+  fee.restaurant_discount,
+  fee.restaurant_discount_on_food,
+  fee.beu_discount,
+  fee.beu_discount_on_food,
+  fee.price_after_restaurant_discount,
+  fee.restaurant_fee,
+  fee.restaurant_discount_percentage,
+  fee.commission_percentage,
+  fee.commission_value,
+  orders.order_status,
+  orders.cancelation_reason
+from
+  orders
+  left join restaurant_fee_details fee on orders.id = fee.order_id
+  left join restaurants on restaurants.id = orders.restaurant_id
+  left join admins on admins.id = restaurants.business_developer_id
+where
+  restaurants.id not in(999, 1329)
+  and restaurants.name not like 'Ethio-post%%'
+  and restaurants.name not like '%%Donate%%'
+  and date(orders.created_at) between %s and %s
+  and (
+    orders.order_status = 'delivered'
+    or (
+      orders.order_status = 'canceled' and (
+      orders.cancelation_reason in ('R41', 'R42', 'R28')
+      or orders.cancelation_reason like 'I%' )
+    )
+  )
+
+group by orders.id;
+                           """
+    with create_db_engine().connect() as connection:
+      chunks = pd.read_sql(query, connection, params=(start_date, end_date), chunksize=50000)
+      result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()
+      return result
+def fetch_restaurant_cancellations(start_date: str | None = None, end_date: str | None = None):
+    query = """
+    select
+  message,
+  orders.created_at,
+  restaurants.id,
+  restaurants.name restaurant_name,
+  count(orders.id) order_count,
+  sum(details.price * details.quantity) total_price,
+  round(
+    sum(
+      (details.price * details.quantity) * restaurants.comission
+    ) / 100,
+    2
+  ) commission,
+  orders.cancelation_reason
+from
+  orders
+  join restaurants on restaurants.id = orders.restaurant_id
+  join order_details details on details.order_id = orders.id
+  join cancellation_reasons cr on cr.id = orders.cancelation_reason
+where
+  date(orders.created_at) between %s and %s
+  and orders.restaurant_id not in(999, 1329)
+  and orders.cancelation_reason in ('R18', 'R19','C8','C2','R16','R15')
+group by
+  restaurants.id
+order by
+  3 desc;
+                           """
+    with create_db_engine().connect() as connection:
+      chunks = pd.read_sql(query, connection, params=(start_date, end_date), chunksize=50000)
+      result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()
+      return result

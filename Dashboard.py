@@ -8,6 +8,7 @@ import streamlit_authenticator as stauth
 import pandas as pd 
 import numpy as np
 import datetime as dt
+from io import BytesIO
 from datetime import timedelta
 import plotly.express as px
 import plotly.figure_factory as ff
@@ -32,6 +33,7 @@ from data_fetcher import (
     fetch_All_delivered,
     fetch_restaurant_order_count_in_each_district,
     fetch_restaurant_payment,
+    fetch_restaurant_cancellations,
     fetch_root_file,
     fetch_All_Canclation,
     CSV_PATH,
@@ -181,6 +183,174 @@ def safe_max_int(series):
     except (ValueError, TypeError):
         return 0
 
+
+def _normalize_restaurant_name(value):
+    if pd.isna(value):
+        return ""
+    return " ".join(str(value).strip().casefold().split())
+
+
+def _aggregate_restaurant_amount(df, name_column, amount_column):
+    rows = df[[name_column, amount_column]].copy()
+    rows["_restaurant_key"] = rows[name_column].map(_normalize_restaurant_name)
+    return (
+        rows.groupby("_restaurant_key", as_index=False)
+        .agg(
+            restaurant_name=(name_column, "first"),
+            amount=(amount_column, "sum"),
+        )
+        .set_index("_restaurant_key")
+    )
+
+
+def build_restaurant_payment_reconciliation(
+    weekly_payment_df,
+    compensation_df,
+    finance_payment_df,
+    cancellation_df,
+):
+    weekly = _aggregate_restaurant_amount(
+        weekly_payment_df, "name", "restaurant_fee"
+    )
+    compensation = compensation_df.copy()
+    compensation["deduction"] = (
+        compensation["RF + CV"] + compensation["Delivery fee"]
+    )
+    compensation = _aggregate_restaurant_amount(
+        compensation, "Restaurant Name", "deduction"
+    )
+    cancellations = _aggregate_restaurant_amount(
+        cancellation_df, "restaurant_name", "commission"
+    )
+    finance = _aggregate_restaurant_amount(
+        finance_payment_df, "Row Labels", "Final Payment"
+    )
+
+    restaurant_keys = (
+        set(weekly.index)
+        | set(compensation.index)
+        | set(cancellations.index)
+        | set(finance.index)
+    )
+    reconciliation_rows = []
+    for restaurant_key in sorted(restaurant_keys):
+        weekly_amount = (
+            weekly.at[restaurant_key, "amount"]
+            if restaurant_key in weekly.index
+            else 0
+        )
+        compensation_amount = (
+            compensation.at[restaurant_key, "amount"]
+            if restaurant_key in compensation.index
+            else 0
+        )
+        cancellation_amount = (
+            cancellations.at[restaurant_key, "amount"]
+            if restaurant_key in cancellations.index
+            else 0
+        )
+        finance_amount = (
+            finance.at[restaurant_key, "amount"]
+            if restaurant_key in finance.index
+            else None
+        )
+        expected_payment = round(
+            weekly_amount - compensation_amount - cancellation_amount, 2
+        )
+
+        missing_sources = []
+        if restaurant_key not in weekly.index:
+            missing_sources.append("Weekly Restaurant Payment")
+        if restaurant_key not in compensation.index:
+            missing_sources.append("To Be Deducted (CRM Compensation)")
+        if restaurant_key not in cancellations.index:
+            missing_sources.append("Restaurant Penalty (Cancellation)")
+        if restaurant_key not in finance.index:
+            missing_sources.append("Finance Final Payment")
+        mismatch_reason = "; ".join(
+            f"Missing {source}" for source in missing_sources
+        )
+        difference = None
+        if finance_amount is not None:
+            difference = round(expected_payment - finance_amount, 2)
+            if difference != 0:
+                mismatch_reason = (
+                    f"{mismatch_reason}; " if mismatch_reason else ""
+                ) + "Expected payment differs from Final Payment"
+
+        restaurant_name = next(
+            (
+                source.at[restaurant_key, "restaurant_name"]
+                for source in (finance, weekly, compensation, cancellations)
+                if restaurant_key in source.index
+            ),
+            restaurant_key,
+        )
+        reconciliation_rows.append(
+            {
+                "Restaurant": restaurant_name,
+                "Weekly Restaurant Payment": round(weekly_amount, 2),
+                "CRM Compensation (RF + CV + Delivery Fee)": round(
+                    compensation_amount, 2
+                ),
+                "Cancellation Penalty (Commission)": round(
+                    cancellation_amount, 2
+                ),
+                "Expected Final Payment": expected_payment,
+                "Finance Final Payment": finance_amount,
+                "Difference": difference,
+                "Mismatch Reason": mismatch_reason,
+            }
+        )
+
+    return pd.DataFrame(reconciliation_rows)
+
+
+def read_payment_csv(uploaded_file, label, required_columns):
+    try:
+        df = pd.read_csv(BytesIO(uploaded_file.getvalue()), encoding="utf-8-sig")
+    except (UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as error:
+        st.error(f"Could not read {label} as a UTF-8 CSV: {error}")
+        return None
+
+    df.columns = [str(column).strip() for column in df.columns]
+    missing_columns = [
+        column for column in required_columns if column not in df.columns
+    ]
+    if missing_columns:
+        st.error(
+            f"{label} is missing required column(s): "
+            + ", ".join(missing_columns)
+        )
+        return None
+    return df
+
+
+def parse_payment_amounts(df, amount_columns, name_column, label):
+    result = df.copy()
+    restaurant_names = result[name_column].fillna("").astype(str).str.strip()
+    if restaurant_names.eq("").any():
+        st.error(f"{label} contains rows with a blank restaurant name.")
+        return None
+
+    for column in amount_columns:
+        raw_values = result[column]
+        text_values = raw_values.fillna("").astype(str).str.strip()
+        cleaned_values = text_values.str.replace(",", "", regex=False).str.replace(
+            r"[^0-9.\-]", "", regex=True
+        )
+        amounts = pd.to_numeric(cleaned_values.replace("", np.nan), errors="coerce")
+        invalid_values = text_values.ne("") & amounts.isna()
+        missing_values = text_values.eq("")
+        if invalid_values.any() or missing_values.any():
+            invalid_count = int((invalid_values | missing_values).sum())
+            st.error(
+                f"{label} has {invalid_count} blank or non-numeric value(s) "
+                f"in '{column}'."
+            )
+            return None
+        result[column] = amounts
+    return result
 
 def show_bar_table(df, group_col, value_col, title, show_rank=True):
     
@@ -538,6 +708,7 @@ if st.session_state["authentication_status"]:
             "Low Order Restaurant",
             "Restaurant Rating",
             "New Restaurants",
+            
         ]
 
         
@@ -1491,6 +1662,196 @@ if st.session_state["authentication_status"]:
 
         st.markdown("---")
 
+        st.subheader("Data Team Dashboard")
+        
+        
+        
+        st.subheader("Restaurant Payment Check")
+
+        payment_date_range = st.date_input(
+            "Select payment date range",
+            value=(dt.date.today() - dt.timedelta(days=6), dt.date.today()),
+            key="restaurant_payment_check_date_range",
+        )
+        compensation_file = st.file_uploader(
+            "2. To Be Deducted (CRM Compensation) CSV",
+            type=["csv"],
+            key="restaurant_compensation_csv",
+        )
+        finance_payment_file = st.file_uploader(
+            "3. Finance Final Payment CSV (UTF-8)",
+            type=["csv"],
+            key="finance_final_payment_csv",
+        )
+        st.caption(
+            "Expected final payment = weekly restaurant fee − CRM (RF + CV + "
+            "delivery fee) − cancellation commission."
+        )
+
+        if st.button("Run Restaurant Payment Check", key="run_restaurant_payment_check"):
+            if len(payment_date_range) != 2:
+                st.error("Please select both a start and end date.")
+            elif compensation_file is None or finance_payment_file is None:
+                st.error("Please upload both required CSV files.")
+            else:
+                compensation_df = read_payment_csv(
+                    compensation_file,
+                    "To Be Deducted (CRM Compensation)",
+                    [
+                        "Date",
+                        "Restaurant Name",
+                        "First order number",
+                        "Compensation order number",
+                        "RF + CV",
+                        "Delivery fee",
+                        "Total price",
+                    ],
+                )
+                finance_df = read_payment_csv(
+                    finance_payment_file,
+                    "Finance Final Payment",
+                    [
+                        "Row Labels",
+                        "Final Payment",
+                        "Account Name",
+                        "Account No",
+                        "Bank",
+                    ],
+                )
+
+                if compensation_df is not None and finance_df is not None:
+                    finance_df = finance_df[
+                        ~finance_df["Row Labels"]
+                        .fillna("")
+                        .astype(str)
+                        .str.strip()
+                        .str.casefold()
+                        .eq("grand total")
+                    ].copy()
+                    compensation_df = parse_payment_amounts(
+                        compensation_df,
+                        ["RF + CV", "Delivery fee"],
+                        "Restaurant Name",
+                        "To Be Deducted (CRM Compensation)",
+                    )
+                    finance_df = parse_payment_amounts(
+                        finance_df,
+                        ["Final Payment"],
+                        "Row Labels",
+                        "Finance Final Payment",
+                    )
+
+                    if compensation_df is not None and finance_df is not None:
+                        start_date, end_date = payment_date_range
+                        start_date_text = start_date.strftime("%Y-%m-%d")
+                        end_date_text = end_date.strftime("%Y-%m-%d")
+                        weekly_payment_df = fetch_restaurant_payment(
+                            start_date_text, end_date_text
+                        )
+                        cancellation_df = fetch_restaurant_cancellations(
+                            start_date_text, end_date_text
+                        )
+
+                        required_weekly_columns = {"name", "restaurant_fee"}
+                        required_cancellation_columns = {
+                            "restaurant_name",
+                            "commission",
+                        }
+                        missing_weekly_columns = (
+                            required_weekly_columns - set(weekly_payment_df.columns)
+                        )
+                        missing_cancellation_columns = (
+                            required_cancellation_columns
+                            - set(cancellation_df.columns)
+                        )
+                        if missing_weekly_columns:
+                            st.error(
+                                "Weekly Restaurant Payment data is missing column(s): "
+                                + ", ".join(sorted(missing_weekly_columns))
+                            )
+                        elif missing_cancellation_columns:
+                            st.error(
+                                "Restaurant Penalty data is missing column(s): "
+                                + ", ".join(sorted(missing_cancellation_columns))
+                            )
+                        else:
+                            weekly_payment_df = parse_payment_amounts(
+                                weekly_payment_df,
+                                ["restaurant_fee"],
+                                "name",
+                                "Weekly Restaurant Payment",
+                            )
+                            cancellation_df = parse_payment_amounts(
+                                cancellation_df,
+                                ["commission"],
+                                "restaurant_name",
+                                "Restaurant Penalty (Cancellation)",
+                            )
+
+                            if (
+                                weekly_payment_df is not None
+                                and cancellation_df is not None
+                            ):
+                                result_df = build_restaurant_payment_reconciliation(
+                                    weekly_payment_df,
+                                    compensation_df,
+                                    finance_df,
+                                    cancellation_df,
+                                )
+
+                                st.subheader("Restaurant Payment Reconciliation")
+                                if result_df.empty:
+                                    st.info(
+                                        "No restaurant payment records were found "
+                                        "for the selected date range."
+                                    )
+                                else:
+                                    mismatch_mask = result_df["Mismatch Reason"].ne("")
+                                    mismatch_count = int(mismatch_mask.sum())
+                                    if mismatch_count:
+                                        st.warning(
+                                            f"{mismatch_count} restaurant payment "
+                                            "mismatch(es) found."
+                                        )
+                                    else:
+                                        st.success(
+                                            "All restaurant final payments match."
+                                        )
+                                    st.dataframe(
+                                        result_df.style.apply(
+                                            lambda row: [
+                                                "background-color: #ffcccc; "
+                                                "color: #990000; font-weight: bold"
+                                            ]
+                                            * len(row)
+                                            if row["Mismatch Reason"]
+                                            else [""] * len(row),
+                                            axis=1,
+                                        ),
+                                        use_container_width=True,
+                                    )
+
+                                    with st.expander("1. Weekly Restaurant Payment (Mente Data)"):
+                                        st.dataframe(
+                                            weekly_payment_df,
+                                            use_container_width=True,
+                                        )
+                                    with st.expander("2. To Be Deducted (CRM Compensation)"):
+                                        st.dataframe(
+                                            compensation_df,
+                                            use_container_width=True,
+                                        )
+                                    with st.expander("3. Finance Final Payment"):
+                                        st.dataframe(
+                                            finance_df,
+                                            use_container_width=True,
+                                        )
+                                    with st.expander("4. Restaurant Penalty (Cancellation)"):
+                                        st.dataframe(
+                                            cancellation_df,
+                                            use_container_width=True,
+                                        )
+        
         # 1. Cancellation Rate Graph
         st.subheader("Daily Canceled Orders by Payment Method")
         

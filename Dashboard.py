@@ -21,6 +21,7 @@ from data_fetcher import (
     fetch_double_ordered_orders,
     fetch_restaurant_payment_data_anomali,
     get_canceled_orders_data,
+    fetch_restaurant_payment,
     get_cancellation_reasons_data,
     get_failed_orders_data,
     fetch_data_all_delivered,
@@ -32,7 +33,7 @@ from data_fetcher import (
     fetch_new_restaurant_info,
     fetch_All_delivered,
     fetch_restaurant_order_count_in_each_district,
-    fetch_restaurant_payment,
+    fetch_restaurant_payment_summary,
     fetch_restaurant_cancellations,
     fetch_root_file,
     fetch_All_Canclation,
@@ -1745,7 +1746,7 @@ if st.session_state["authentication_status"]:
                         start_date, end_date = payment_date_range
                         start_date_text = start_date.strftime("%Y-%m-%d")
                         end_date_text = end_date.strftime("%Y-%m-%d")
-                        weekly_payment_df = fetch_restaurant_payment(
+                        weekly_payment_df = fetch_restaurant_payment_summary(
                             start_date_text, end_date_text
                         )
                         cancellation_df = fetch_restaurant_cancellations(

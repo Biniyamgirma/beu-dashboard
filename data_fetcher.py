@@ -1038,7 +1038,7 @@ where
       result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()
       return result
 
-def fetch_restaurant_payment(start_date: str | None = None, end_date: str | None = None):
+def fetch_restaurant_payment_summary(start_date: str | None = None, end_date: str | None = None):
     query = """
     select
   restaurants.id,

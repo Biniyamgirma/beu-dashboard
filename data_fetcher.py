@@ -1117,8 +1117,7 @@ where
 group by
   restaurants.id
 order by
-  3 desc;
-                           """
+  3 desc;"""
     with create_db_engine().connect() as connection:
       chunks = pd.read_sql(query, connection, params=(start_date, end_date), chunksize=50000)
       result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()

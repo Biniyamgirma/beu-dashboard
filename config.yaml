@@ -145,6 +145,15 @@ credentials:
           password: "$2b$12$8pW6gFAcuDdbU.Rfm8PXouZ.6XM78AoNwttS9cq/sht9lHtAMYc/2"
           roles: # Optional
           - viewer
+    Kal3@gmail.com:
+          email: Kal3@gmail.com
+          failed_login_attempts: 0 # Will be managed automatically
+          first_name: "Kalkidan" 
+          last_name: ""
+          logged_in: False 
+          password: "$2b$12$5DtMYyq4BsXT3wMAyP//W.m4qpe9J3cFGao6I9rUxiBGkzOQmTLlW"
+          roles: # Optional
+          - viewer
     Kedirmifta3@gmail.com:
           email: Kedirmifta3@gmail.com
           failed_login_attempts: 0 # Will be managed automatically
@@ -154,3 +163,4 @@ credentials:
           password: "$2b$12$8pW6gFAcuDdbU.Rfm8PXouZ.6XM78AoNwttS9cq/sht9lHtAMYc/2"
           roles: # Optional
           - viewer
+

@@ -500,9 +500,6 @@ if st.session_state["authentication_status"]:
             restaurant = st.multiselect("Restaurant", available_restaurants)
 
         # Update available teams based on selected restaurants
-        team = team[team["Restaurant name"].isin(restaurant)] if restaurant else team
-        
-        # Update available teams based on selected restaurants
         # [FIX 1] Create 'team_cascade' from 'rest_cascade' (do NOT overwrite 'team')
         team_cascade = rest_cascade[rest_cascade["Restaurant name"].isin(restaurant)] if restaurant else rest_cascade
         
@@ -890,26 +887,33 @@ if st.session_state["authentication_status"]:
         if sales_df.empty:
             st.warning("No sales data available. Use Refresh delivered and sales data to fetch a fresh dataset.")
 
-        is_admin = "admin" in [role.lower() for role in user_roles]
-        is_viewer = not is_admin and "viewer" in [role.lower() for role in user_roles]
         lower_roles = [role.lower() for role in roles]
+        is_admin = "admin" in lower_roles
+        is_viewer = not is_admin and "viewer" in lower_roles
         is_team_leader = not is_admin and ("team 1" in lower_roles or "team 2" in lower_roles)
-        if is_viewer and user_full_name:
-            st.sidebar.markdown(f"**Role:** Viewer")
-            st.sidebar.markdown(f"**BD Name:** {user_full_name}")
-            sales_df = sales_df[sales_df["bd_name"] == user_full_name]
+        if is_team_leader:
+            if "team 1" in lower_roles:
+                sales_df = sales_df[sales_df["Team"] == "Team 1"]
+            else:
+                sales_df = sales_df[sales_df["Team"] == "Team 2"]
+        if not is_admin:
+            if is_viewer or not is_team_leader:
+                if user_full_name:
+                    sales_df = sales_df[sales_df["bd_name"] == user_full_name]
+                elif not is_team_leader:
+                    sales_df = sales_df.iloc[0:0]
             if is_team_leader:
-                # Determine exactly which team they belong to and filter
-                if "team 1" in lower_roles:
-                    sales_df = sales_df[sales_df["Team"] == "Team 1"]
-                elif "team 2" in lower_roles:
-                    sales_df = sales_df[sales_df["Team"] == "Team 2"]
+                st.sidebar.markdown(f"**Role:** Team Leader ({'Team 1' if 'team 1' in lower_roles else 'Team 2'})")
+            elif is_viewer:
+                st.sidebar.markdown(f"**Role:** Viewer\n**BD Name:** {user_full_name or 'Unavailable'}")
+            elif user_full_name:
+                st.sidebar.markdown(f"**BD Name:** {user_full_name}")
+            else:
+                st.sidebar.markdown("**Role:** Unknown")
             if sales_df.empty:
-                st.warning(f"No data available for BD Name '{user_full_name}'.")
-        elif is_admin:
-            st.sidebar.markdown("**Role:** Admin")
+                st.warning(f"No sales data available for BD Name '{user_full_name or 'Unavailable'}'.")
         else:
-            st.sidebar.markdown("**Role:** Unknown")
+            st.sidebar.markdown("**Role:** Admin")
 
         # ---------------------------------------------------------
         # TASK 1: CRITICAL FIX FOR DATE ERROR
@@ -1019,12 +1023,14 @@ if st.session_state["authentication_status"]:
         # ---------------------------------------------------------
         # FINAL APPLICATION OF ALL FILTERS
         # ---------------------------------------------------------
-        def apply_sales_filters(data_df, bds, rests, statuses, cats):
+        def apply_sales_filters(data_df, bds, rests, teams, statuses, cats):
             filtered = data_df.copy()
             if bds:
                 filtered = filtered[filtered["bd_name"].isin(bds)]
             if rests:
                 filtered = filtered[filtered["Restaurant name"].isin(rests)]
+            if teams and "Team" in filtered.columns:
+                filtered = filtered[filtered["Team"].isin(teams)]
             if statuses:
                 filtered = filtered[filtered["order_status"].isin(statuses)]
             if cats:
@@ -1040,7 +1046,7 @@ if st.session_state["authentication_status"]:
             return filtered
 
         # Your final dataframe ready for charts/tables
-        final_filtered_df = apply_sales_filters(curr_base_df, bd_name, restaurant, order_status, category_name)
+        final_filtered_df = apply_sales_filters(curr_base_df, bd_name, restaurant, team, order_status, category_name)
 
         # Restaurant Filter
         # --- Make sure base_df is defined right before this block! ---
@@ -1104,6 +1110,8 @@ if st.session_state["authentication_status"]:
             filtered_sales = filtered_sales[filtered_sales["Restaurant name"].isin(restaurant)]
         if bd_name:
             filtered_sales = filtered_sales[filtered_sales["bd_name"].isin(bd_name)]
+        if team:
+            filtered_sales = filtered_sales[filtered_sales["Team"].isin(team)]
         if order_status:
             filtered_sales = filtered_sales[filtered_sales["order_status"].isin(order_status)]
         
@@ -1285,6 +1293,56 @@ if st.session_state["authentication_status"]:
         st.plotly_chart(fig4, use_container_width=True)
 
         st.subheader("Filtered Sales Details")
+        payment_sales = fetch_restaurant_payment(
+            start_date.strftime("%Y-%m-%d"),
+            end_date.strftime("%Y-%m-%d"),
+        )
+        if not payment_sales.empty:
+            payment_sales["created_at"] = pd.to_datetime(payment_sales["created_at"], errors="coerce")
+            payment_sales["Date"] = payment_sales["created_at"].dt.date
+            payment_sales["Time"] = payment_sales["created_at"].dt.time
+            payment_sales["product"] = payment_sales["item_name"].astype(str).str.strip()
+            payment_sales["Restaurant name"] = payment_sales["restaurant_name"].astype(str)
+            payment_sales["ORDERS"] = payment_sales["order_id"]
+            payment_sales["category"] = payment_sales["category"].fillna("")
+            payment_sales["bd_name"] = payment_sales["bd_name"].fillna("")
+            payment_sales["price"] = pd.to_numeric(payment_sales["price"], errors="coerce").fillna(0)
+            payment_sales["quantity"] = pd.to_numeric(payment_sales["quantity"], errors="coerce").fillna(0)
+
+            if is_team_leader:
+                allowed_team = "Team 1" if "team 1" in lower_roles else "Team 2"
+                payment_sales = payment_sales[payment_sales["Team"] == allowed_team]
+            if not is_admin:
+                if is_viewer or not is_team_leader:
+                    if user_full_name:
+                        payment_sales = payment_sales[payment_sales["bd_name"] == user_full_name]
+                    elif not is_team_leader:
+                        payment_sales = payment_sales.iloc[0:0]
+
+            payment_sales = apply_sales_filters(
+                payment_sales, bd_name, restaurant, team, order_status, category_name
+            )
+            if start_time <= end_time:
+                payment_sales = payment_sales[
+                    (payment_sales["Time"] >= start_time) & (payment_sales["Time"] <= end_time)
+                ]
+            else:
+                payment_sales = payment_sales[
+                    (payment_sales["Time"] >= start_time) | (payment_sales["Time"] <= end_time)
+                ]
+            if item_search:
+                item_lower = item_search.strip().lower()
+                payment_sales = payment_sales[
+                    payment_sales["product"].str.lower().str.contains(item_lower, na=False)
+                    | payment_sales["Restaurant name"].str.lower().str.contains(item_lower, na=False)
+                    | payment_sales["category"].str.lower().str.contains(item_lower, na=False)
+                    | payment_sales["bd_name"].str.lower().str.contains(item_lower, na=False)
+                ]
+            payment_sales = payment_sales[
+                payment_sales["price"].between(price_range[0], price_range[1])
+                & payment_sales["quantity"].between(quantity_range[0], quantity_range[1])
+            ]
+
         display_columns = [
             "ORDERS",
             "created_at",
@@ -1298,11 +1356,14 @@ if st.session_state["authentication_status"]:
             "category",
             "bd_name",
         ]
-        display_columns = [col for col in display_columns if col in filtered_sales.columns]
-        st.dataframe(
-            filtered_sales.sort_values("created_at", ascending=False)[display_columns],
-            use_container_width=True,
-        )
+        display_columns = [col for col in display_columns if col in payment_sales.columns]
+        if payment_sales.empty:
+            st.info("No sales data matches the selected filters.")
+        else:
+            st.dataframe(
+                payment_sales.sort_values("created_at", ascending=False)[display_columns],
+                use_container_width=True,
+            )
 
     elif category == "All Cancellations":
         st.subheader("All Cancellations")

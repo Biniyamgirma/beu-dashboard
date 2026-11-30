@@ -557,8 +557,17 @@ def fetch_restaurant_payment(start_date: str | None = None, end_date: str | None
                select od.id                                                                                     as order_details_id,
        o.id                                                                                      as order_id,
        date(o.placed_at)                                                                                as order_date,
+       o.created_at                                                                                as created_at,
        f.name                                                                                    as item_name,
        r.name                                                                                    as restaurant_name,
+       o.order_status,
+       categories.name                                                                            as category,
+       CONCAT(admins.f_name, ' ', admins.l_name)                                                   as bd_name,
+       CASE
+           WHEN admins.f_name IN ('Yohannes', 'Abel', 'Chernet', 'Dawit') THEN 'Team 1'
+           WHEN admins.f_name IN ('Mifta', 'Sofonias', 'Rekik', 'Haregewyn') THEN 'Team 2'
+           ELSE 'NO TEAM'
+       END                                                                                        as Team,
        od.price,
        od.total_add_on_price,
        od.quantity,
@@ -620,6 +629,8 @@ from orders o
          join food f on od.food_id = f.id
          join beu.restaurants r on o.restaurant_id = r.id
          join restaurant_fee_details rfd on o.id = rfd.order_id
+         left join categories on categories.id = r.category_id
+         left join admins on admins.id = r.business_developer_id
 where r.id not in (999, 1329)
   and r.name not like 'Ethio-post%%'
   and r.name not like '%%Donate%%'

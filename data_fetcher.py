@@ -649,6 +649,12 @@ where r.id not in (999, 1329)
     with create_db_engine().connect() as connection:
         chunks = pd.read_sql(query, connection,params=(start_date, end_date), chunksize=50000)
         result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()
+        if "created_at" not in result.columns:
+            if "order_date" not in result.columns:
+                raise RuntimeError(
+                    "fetch_restaurant_payment returned neither 'created_at' nor 'order_date'."
+                )
+            result["created_at"] = result["order_date"]
         return result
 def fetch_restaurant_order_count_in_each_district(start_date: str | None = None, end_date: str | None = None):
     query = """

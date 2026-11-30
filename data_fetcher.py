@@ -355,7 +355,7 @@ def fetch_marketing_budgets(start_date: str | None = None, end_date: str | None 
               SUM(orders.streak_discount_amount) AS streak_discount,
               SUM(orders.tier_discount_amount) AS tier_discount,
               -- 3. POS Discount
-              SUM(IF(orders.created_by = 471, orders.pos_discount_amount, 0)) AS pos_discount,
+              SUM(IF(orders.created_by =372, orders.pos_discount_amount, 0)) AS pos_discount,
 
               -- 4. Fixed JSON Delivery Charge logic (Added unique aliases and commas)
               SUM(IF(orders.log_details ->> '$.delivery_charges.free_delivery' = '1', orders.original_delivery_charge, 0)) AS free_delivery_Res,

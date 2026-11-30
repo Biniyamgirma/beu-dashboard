@@ -1298,12 +1298,58 @@ if st.session_state["authentication_status"]:
             end_date.strftime("%Y-%m-%d"),
         )
         if not payment_sales.empty:
+            payment_sales["ORDERS"] = payment_sales["order_id"]
+            payment_sales["Restaurant name"] = payment_sales["restaurant_name"].astype(str)
+            payment_sales["product"] = payment_sales["item_name"].astype(str).str.strip()
+
+            metadata_columns = [
+                "created_at",
+                "order_status",
+                "category",
+                "bd_name",
+                "Team",
+            ]
+            missing_metadata = [
+                column for column in metadata_columns if column not in payment_sales.columns
+            ]
+            if missing_metadata:
+                sales_metadata = sales_df[
+                    ["ORDERS", "Restaurant name"]
+                    + [column for column in missing_metadata if column in sales_df.columns]
+                ].drop_duplicates(subset=["ORDERS", "Restaurant name"])
+                payment_sales = payment_sales.merge(
+                    sales_metadata,
+                    on=["ORDERS", "Restaurant name"],
+                    how="left",
+                    validate="many_to_one",
+                )
+
+            if "created_at" not in payment_sales.columns:
+                if "order_date" not in payment_sales.columns:
+                    st.error("Sales payment data is missing both 'created_at' and 'order_date'.")
+                    st.stop()
+                payment_sales["created_at"] = payment_sales["order_date"]
+            elif "order_date" in payment_sales.columns:
+                payment_sales["created_at"] = payment_sales["created_at"].fillna(
+                    payment_sales["order_date"]
+                )
+
+            missing_required = [
+                column
+                for column in ("order_status", "category", "bd_name", "Team")
+                if column not in payment_sales.columns
+            ]
+            if missing_required:
+                st.error(
+                    "Sales payment data is missing required fields: "
+                    + ", ".join(missing_required)
+                    + ". Refresh the deployed data_fetcher.py."
+                )
+                st.stop()
+
             payment_sales["created_at"] = pd.to_datetime(payment_sales["created_at"], errors="coerce")
             payment_sales["Date"] = payment_sales["created_at"].dt.date
             payment_sales["Time"] = payment_sales["created_at"].dt.time
-            payment_sales["product"] = payment_sales["item_name"].astype(str).str.strip()
-            payment_sales["Restaurant name"] = payment_sales["restaurant_name"].astype(str)
-            payment_sales["ORDERS"] = payment_sales["order_id"]
             payment_sales["category"] = payment_sales["category"].fillna("")
             payment_sales["bd_name"] = payment_sales["bd_name"].fillna("")
             payment_sales["price"] = pd.to_numeric(payment_sales["price"], errors="coerce").fillna(0)

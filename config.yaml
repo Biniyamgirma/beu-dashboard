@@ -90,13 +90,22 @@ credentials:
           password: "$2b$12$op3PZ.khDswlMenIPTOtv.EyV91TOWhvmbMTZY1XKhZ6cZT2QSMqe"
           roles: # Optional
           - viewer
+    davyyfromtokyoo@gmail.com:
+          email: davyyfromtokyoo@gmail.com
+          failed_login_attempts: 0 # Will be managed automatically
+          first_name: "Dawit"  
+          last_name: "Haile"
+          logged_in: False 
+          password: "$2b$12$BQm5hu5HhJZwbey7Gd3HUuLNGvyr8uXh2K/P8XwuBauafbZa/BqLy"
+          roles: # Optional
+          - viewer
     Rekikmistir1@gmail.com:
           email: Rekikmistir1@gmail.com
           failed_login_attempts: 0 # Will be managed automatically
           first_name: "Rekik"  
           last_name: "Mistir"
           logged_in: False 
-          password: "$2b$12$SeNjoIfReq//nJ5EapV3CeNbsJuCiC2Qwjp1n8a8Z3WNCaqjynE9."
+          password: "$2b$12$tcS7FQmuJGJF/hh8a0RaAuem.EZBh8DDl423eQ99eVku8yA7z0Rgu"
           roles: # Optional
           - viewer
 

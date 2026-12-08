@@ -330,9 +330,7 @@ def read_payment_csv(uploaded_file, label, required_columns):
 def parse_payment_amounts(df, amount_columns, name_column, label):
     result = df.copy()
     restaurant_names = result[name_column].fillna("").astype(str).str.strip()
-    if restaurant_names.eq("").any():
-        st.error(f"{label} contains rows with a blank restaurant name.")
-        return None
+    result = result.loc[restaurant_names.ne("")].copy()
 
     for column in amount_columns:
         raw_values = result[column]

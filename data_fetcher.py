@@ -1096,7 +1096,7 @@ where
     or (
       orders.order_status = 'canceled' and (
       orders.cancelation_reason in ('R41', 'R42', 'R28')
-      or orders.cancelation_reason like 'I%' )
+      or orders.cancelation_reason like 'I%%' )
     )
   )
 

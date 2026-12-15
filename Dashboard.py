@@ -36,6 +36,7 @@ from data_fetcher import (
     fetch_restaurant_payment_summary,
     fetch_restaurant_cancellations,
     fetch_root_file,
+    fetch_order_changes_in_details,
     fetch_All_Canclation,
     CSV_PATH,
     SALES_CSV_PATH,
@@ -1769,7 +1770,48 @@ if st.session_state["authentication_status"]:
         st.markdown("---")
 
         st.subheader("Data Team Dashboard")
-        
+
+        st.subheader("Order Changes in Detail")
+        change_types = {
+            "Admin/configuration action (1)": 1,
+            "Product/menu-item change (3)": 3,
+            "Order event (4)": 4,
+            "Delivery/logistics event (10)": 10,
+            "System entity type (17)": 17,
+            "System entity type (20)": 20,
+            "System entity type (26)": 26,
+        }
+        with st.form("order_changes_form"):
+            association_id = st.text_input("Enter Association ID:")
+            selected_change_type = st.selectbox(
+                "Select change type:", list(change_types.keys())
+            )
+            order_changes_submitted = st.form_submit_button("Fetch Order Changes")
+
+        if order_changes_submitted:
+            if not association_id.strip():
+                st.warning("Enter an association ID to continue.")
+            else:
+                try:
+                    order_changes_df = fetch_order_changes_in_details(
+                        association_id.strip(),
+                        change_types[selected_change_type],
+                    )
+                    if order_changes_df.empty:
+                        st.warning(
+                            "No order changes found for the provided association ID and type."
+                        )
+                    else:
+                        st.dataframe(order_changes_df, use_container_width=True)
+                        st.download_button(
+                            "Download CSV",
+                            order_changes_df.to_csv(index=False),
+                            "order_changes_in_details.csv",
+                            "text/csv",
+                            key="download_order_changes_csv",
+                        )
+                except Exception as e:
+                    st.error(f"Error fetching order changes: {e}")
         
         
         st.subheader("Restaurant Payment Check")

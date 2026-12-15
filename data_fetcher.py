@@ -1139,3 +1139,50 @@ order by
       chunks = pd.read_sql(query, connection, params=(start_date, end_date), chunksize=50000)
       result = pd.concat(chunks, ignore_index=True) if chunks is not None else pd.DataFrame()
       return result
+
+
+def fetch_order_changes_in_details(association_id: str, change_type: int):
+    """Fetch detailed operation-log changes for an association and type."""
+    query = text("""
+        WITH log_keys AS (
+            SELECT DISTINCT l.id, k.json_key
+            FROM beu.op_logs l
+            JOIN JSON_TABLE(
+                JSON_MERGE_PRESERVE(JSON_KEYS(l.original), JSON_KEYS(l.updated)),
+                '$[*]' COLUMNS (json_key VARCHAR(100) PATH '$')
+            ) AS k
+            WHERE l.association_id = :association_id
+              AND l.type = :change_type
+        )
+        SELECT
+            l.id,
+            l.created_at,
+            CONCAT(a.f_name, ' ', a.l_name) AS admin_name,
+            CONCAT(dm.f_name, ' ', dm.l_name) AS driver_name,
+            CONCAT(COALESCE(u.f_name, ' '), ' ', COALESCE(u.l_name, ' ')) AS customer_name,
+            lk.json_key AS field,
+            JSON_EXTRACT(l.original, CONCAT('$."', lk.json_key, '"')) AS old_value,
+            JSON_EXTRACT(l.updated, CONCAT('$."', lk.json_key, '"')) AS new_value,
+            CASE
+                WHEN JSON_CONTAINS_PATH(l.original, 'one', CONCAT('$."', lk.json_key, '"')) = 0 THEN 'added'
+                WHEN JSON_CONTAINS_PATH(l.updated, 'one', CONCAT('$."', lk.json_key, '"')) = 0 THEN 'removed'
+                ELSE 'changed'
+            END AS change_type
+        FROM beu.op_logs l
+        LEFT JOIN delivery_men dm ON dm.id = l.dm_id
+        LEFT JOIN admins a ON a.id = l.admin_id
+        LEFT JOIN users u ON u.id = l.customer_id
+        JOIN log_keys lk ON lk.id = l.id
+        WHERE NOT (
+            JSON_EXTRACT(l.original, CONCAT('$."', lk.json_key, '"'))
+            <=>
+            JSON_EXTRACT(l.updated, CONCAT('$."', lk.json_key, '"'))
+        )
+        ORDER BY l.id, lk.json_key
+    """)
+    with create_db_engine().connect() as connection:
+        return pd.read_sql(
+            query,
+            connection,
+            params={"association_id": association_id, "change_type": change_type},
+        )

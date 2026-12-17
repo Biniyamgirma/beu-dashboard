@@ -328,7 +328,9 @@ def read_payment_csv(uploaded_file, label, required_columns):
     return df
 
 
-def parse_payment_amounts(df, amount_columns, name_column, label):
+def parse_payment_amounts(
+    df, amount_columns, name_column, label, skip_invalid_values=False
+):
     result = df.copy()
     restaurant_names = result[name_column].fillna("").astype(str).str.strip()
     result = result.loc[restaurant_names.ne("")].copy()
@@ -339,16 +341,31 @@ def parse_payment_amounts(df, amount_columns, name_column, label):
         cleaned_values = text_values.str.replace(",", "", regex=False).str.replace(
             r"[^0-9.\-]", "", regex=True
         )
-        amounts = pd.to_numeric(cleaned_values.replace("", np.nan), errors="coerce")
-        invalid_values = text_values.ne("") & amounts.isna()
-        missing_values = text_values.eq("")
-        if invalid_values.any() or missing_values.any():
-            invalid_count = int((invalid_values | missing_values).sum())
-            st.error(
-                f"{label} has {invalid_count} blank or non-numeric value(s) "
-                f"in '{column}'."
+        try:
+            amounts = pd.to_numeric(
+                cleaned_values.replace("", np.nan), errors="coerce"
             )
+        except (TypeError, ValueError) as error:
+            st.error(f"Could not parse '{column}' in {label}: {error}")
             return None
+
+        invalid_values = amounts.isna()
+        if invalid_values.any():
+            invalid_count = int(invalid_values.sum())
+            if not skip_invalid_values:
+                st.error(
+                    f"{label} has {invalid_count} blank or non-numeric value(s) "
+                    f"in '{column}'."
+                )
+                return None
+
+            st.warning(
+                f"Skipped {invalid_count} blank or non-numeric value(s) in "
+                f"'{column}' for {label}."
+            )
+            result = result.loc[~invalid_values].copy()
+            amounts = amounts.loc[~invalid_values]
+
         result[column] = amounts
     return result
 
@@ -1893,12 +1910,16 @@ if st.session_state["authentication_status"]:
                         start_date, end_date = payment_date_range
                         start_date_text = start_date.strftime("%Y-%m-%d")
                         end_date_text = end_date.strftime("%Y-%m-%d")
-                        weekly_payment_df = fetch_restaurant_payment_summary(
-                            start_date_text, end_date_text
-                        )
-                        cancellation_df = fetch_restaurant_cancellations(
-                            start_date_text, end_date_text
-                        )
+                        try:
+                            weekly_payment_df = fetch_restaurant_payment_summary(
+                                start_date_text, end_date_text
+                            )
+                            cancellation_df = fetch_restaurant_cancellations(
+                                start_date_text, end_date_text
+                            )
+                        except Exception as error:
+                            st.error(f"Could not fetch restaurant payment data: {error}")
+                            st.stop()
 
                         required_weekly_columns = {"name", "restaurant_fee"}
                         required_cancellation_columns = {
@@ -1934,6 +1955,7 @@ if st.session_state["authentication_status"]:
                                 ["commission"],
                                 "restaurant_name",
                                 "Restaurant Penalty (Cancellation)",
+                                skip_invalid_values=True,
                             )
 
                             if (

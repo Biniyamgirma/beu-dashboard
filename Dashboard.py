@@ -228,17 +228,14 @@ def build_restaurant_payment_reconciliation(
         finance_payment_df, "Row Labels", "Final Payment"
     )
 
-    restaurant_keys = (
-        set(weekly.index)
-        | set(compensation.index)
-        | set(cancellations.index)
-        | set(finance.index)
-    )
+    restaurant_keys = set(weekly.index) | set(finance.index)
     reconciliation_rows = []
     for restaurant_key in sorted(restaurant_keys):
+        has_database_payment = restaurant_key in weekly.index
+        has_finance_payment = restaurant_key in finance.index
         weekly_amount = (
             weekly.at[restaurant_key, "amount"]
-            if restaurant_key in weekly.index
+            if has_database_payment
             else 0
         )
         compensation_amount = (
@@ -253,37 +250,38 @@ def build_restaurant_payment_reconciliation(
         )
         finance_amount = (
             finance.at[restaurant_key, "amount"]
-            if restaurant_key in finance.index
+            if has_finance_payment
             else None
         )
-        expected_payment = round(
-            weekly_amount - compensation_amount - cancellation_amount, 2
+        expected_payment = (
+            round(weekly_amount - compensation_amount - cancellation_amount, 2)
+            if has_database_payment
+            else None
         )
 
-        missing_sources = []
-        if restaurant_key not in weekly.index:
-            missing_sources.append("Weekly Restaurant Payment")
-        if restaurant_key not in compensation.index:
-            missing_sources.append("To Be Deducted (CRM Compensation)")
-        if restaurant_key not in cancellations.index:
-            missing_sources.append("Restaurant Penalty (Cancellation)")
-        if restaurant_key not in finance.index:
-            missing_sources.append("Finance Final Payment")
-        mismatch_reason = "; ".join(
-            f"Missing {source}" for source in missing_sources
-        )
+        mismatch_reason = ""
         difference = None
-        if finance_amount is not None:
+        if has_database_payment and not has_finance_payment:
+            mismatch_reason = (
+                "Present in database payment data but missing from Finance Final Payment"
+            )
+        elif has_finance_payment and not has_database_payment:
+            mismatch_reason = (
+                "Present in Finance Final Payment but missing from database payment data"
+            )
+        elif has_database_payment and has_finance_payment:
             difference = round(expected_payment - finance_amount, 2)
             if difference != 0:
                 mismatch_reason = (
-                    f"{mismatch_reason}; " if mismatch_reason else ""
-                ) + "Expected payment differs from Final Payment"
+                    f"Payment mismatch: expected {expected_payment:,.2f}, "
+                    f"Finance Final Payment {finance_amount:,.2f}, "
+                    f"difference {difference:,.2f}"
+                )
 
         restaurant_name = next(
             (
                 source.at[restaurant_key, "restaurant_name"]
-                for source in (finance, weekly, compensation, cancellations)
+                for source in (finance, weekly)
                 if restaurant_key in source.index
             ),
             restaurant_key,
@@ -1983,23 +1981,20 @@ if st.session_state["authentication_status"]:
                                             f"{mismatch_count} restaurant payment "
                                             "mismatch(es) found."
                                         )
+                                        st.subheader("Branches to Review")
+                                        st.dataframe(
+                                            result_df.loc[mismatch_mask],
+                                            use_container_width=True,
+                                        )
                                     else:
                                         st.success(
                                             "All restaurant final payments match."
                                         )
-                                    st.dataframe(
-                                        result_df.style.apply(
-                                            lambda row: [
-                                                "background-color: #ffcccc; "
-                                                "color: #990000; font-weight: bold"
-                                            ]
-                                            * len(row)
-                                            if row["Mismatch Reason"]
-                                            else [""] * len(row),
-                                            axis=1,
-                                        ),
-                                        use_container_width=True,
-                                    )
+                                    with st.expander("Full restaurant reconciliation"):
+                                        st.dataframe(
+                                            result_df,
+                                            use_container_width=True,
+                                        )
 
                                     with st.expander("1. Weekly Restaurant Payment (Mente Data)"):
                                         st.dataframe(

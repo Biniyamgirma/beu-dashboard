@@ -1058,8 +1058,8 @@ where
 def fetch_restaurant_payment_summary(start_date: str | None = None, end_date: str | None = None):
     query = """
     select
-  restaurants.id,
-  orders.id,
+  restaurants.id AS restaurant_id,
+  orders.id AS order_id,
   concat(admins.f_name, ' ', admins.l_name) bd_name,
   restaurants.name,
   orders.created_at,
@@ -1068,7 +1068,7 @@ def fetch_restaurant_payment_summary(start_date: str | None = None, end_date: st
   orders.pos_discount_amount,
   orders.restaurant_discount_amount,
   orders.delivery_charge,
-  fee.order_id,
+  fee.order_id AS fee_order_id,
   fee.total_price,
   fee.restaurant_discount,
   fee.restaurant_discount_on_food,

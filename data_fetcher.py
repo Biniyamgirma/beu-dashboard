@@ -1156,6 +1156,7 @@ def fetch_order_changes_in_details(association_id: str, change_type: int):
         )
         SELECT
             l.id,
+            l.association_id,
             l.created_at,
             CONCAT(a.f_name, ' ', a.l_name) AS admin_name,
             CONCAT(dm.f_name, ' ', dm.l_name) AS driver_name,
